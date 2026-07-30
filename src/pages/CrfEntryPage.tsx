@@ -50,7 +50,7 @@ export function CrfEntryPage() {
 
   const fields = useMemo(() => (schema ? flattenCrfFields(schema.nodes) : []), [schema])
 
-  // 公式字段随其他字段实时求值；显隐和校验都基于求值后的完整数据
+  // 计算字段随其他字段实时求值；显隐和校验都基于求值后的完整数据
   const displayValues = useMemo(
     () => (schema ? resolveComputedValues(schema, values) : values),
     [schema, values],
@@ -112,7 +112,7 @@ export function CrfEntryPage() {
       visitCode: selectedTask.visitCode,
       schemaId: selectedTask.schemaId,
       schemaVersion: selectedTask.schemaVersion,
-      // 公式字段的结果一并快照，报表可直接读取
+      // 计算字段的结果一并快照，报表可直接读取
       values: resolveComputedValues(schema, values),
       status,
     })

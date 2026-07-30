@@ -1,14 +1,19 @@
-import { useState } from "react"
-import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Plus,
+  Settings2,
+  Trash2,
+} from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { validateExpression } from "@/lib/crf-expression"
 import {
-  createFieldNode,
   crfCreatableFieldTypes,
   crfFieldTypeLabels,
   type CrfFieldNode,
@@ -18,10 +23,14 @@ import {
 } from "@/lib/crf"
 import { cn } from "@/lib/utils"
 
-/** 子表内允许的子字段类型（不允许嵌套子表 / 公式 / 文件） */
+/** 明细内允许的字段类型（不允许继续嵌套明细或计算字段） */
 const subFieldTypes = crfCreatableFieldTypes.filter(
-  (type) => type !== "detail_table" && type !== "computed" && type !== "file",
+  (type) => type !== "detail_table" && type !== "computed",
 )
+
+const basicFieldTypes: CrfFieldType[] = ["text", "long_text", "decimal", "date", "datetime"]
+const choiceFieldTypes: CrfFieldType[] = ["single_select", "multi_select", "boolean"]
+const advancedFieldTypes: CrfFieldType[] = ["computed", "detail_table"]
 
 const optionColors: Array<{ label: string; value: string; className: string }> = [
   { label: "灰", value: "gray", className: "bg-slate-400" },
@@ -56,10 +65,10 @@ export function buildTypeSwitchPatch(field: CrfFieldNode, nextType: CrfFieldType
 
 export interface FieldConfigPanelProps {
   field: CrfFieldNode
-  /** 同一作用域的全部字段（主表字段 或 子表内字段），用于 key 查重、联动、公式引用 */
+  /** 同一作用域的全部字段，用于 key 查重、条件显示和计算引用。 */
   scopeFields: CrfFieldNode[]
   onChange: (patch: Partial<CrfFieldNode>) => void
-  /** 子表内的字段编辑时为 false：类型受限、不再显示子表配置 */
+  /** 明细内的字段编辑时为 true：类型受限、不再显示嵌套明细配置。 */
   isSubField?: boolean
 }
 
@@ -68,112 +77,242 @@ export function FieldConfigPanel({ field, scopeFields, onChange, isSubField }: F
   const duplicateKey = scopeFields.some((item) => item.id !== field.id && item.key === field.key)
   const isNumeric = field.type === "integer" || field.type === "decimal"
   const isSelect = field.type === "single_select" || field.type === "multi_select"
+  const isText = field.type === "text" || field.type === "long_text"
+
+  const changeType = (nextType: CrfFieldType) => {
+    if (nextType === field.type) return
+    const hasTypeSpecificData = Boolean(
+      field.options?.length ||
+      field.compute?.expression ||
+      field.detail?.fields.length ||
+      field.defaultValue !== undefined,
+    )
+    if (
+      hasTypeSpecificData &&
+      !window.confirm("切换字段类型会清除当前类型的专属配置，确定继续吗？")
+    ) {
+      return
+    }
+    onChange(buildTypeSwitchPatch(field, nextType))
+  }
 
   return (
-    <div className="space-y-4">
-      <label className="space-y-2 text-sm">
-        <span className="font-medium text-slate-600">字段名称</span>
-        <Input value={field.label} onChange={(event) => onChange({ label: event.target.value })} />
-      </label>
-      <label className="space-y-2 text-sm">
-        <span className="font-medium text-slate-600">字段 Key</span>
-        <Input
-          className={cn(duplicateKey && "border-rose-400")}
-          value={field.key}
-          onChange={(event) => onChange({ key: normalizeKey(event.target.value) })}
-        />
-        {duplicateKey ? (
-          <span className="block text-xs text-rose-600">Key 与同级字段重复，保存前请修改</span>
-        ) : (
-          <span className="block text-xs text-slate-400">数据以 Key 存储，发布后请勿修改</span>
-        )}
-      </label>
-      <label className="space-y-2 text-sm">
-        <span className="font-medium text-slate-600">字段类型</span>
-        <Select
-          value={field.type}
-          onValueChange={(value) => onChange(buildTypeSwitchPatch(field, value as CrfFieldType))}
-        >
-          <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {field.type === "integer" ? (
-              <SelectItem value="integer">数值</SelectItem>
-            ) : null}
-            {availableTypes.map((type) => (
-              <SelectItem key={type} value={type}>{crfFieldTypeLabels[type]}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </label>
-
-      {field.type !== "computed" ? (
-        <label className="flex items-center gap-2 rounded-md border bg-white p-3 text-sm text-slate-600">
-          <Checkbox checked={field.required ?? false} onCheckedChange={(checked) => onChange({ required: checked === true })} />
-          必填
+    <div className="space-y-3">
+      <ConfigSection title="基础设置" description="最常用的字段信息" defaultOpen>
+        <label className="space-y-2 text-sm">
+          <span className="font-medium text-slate-600">字段名称</span>
+          <Input
+            autoFocus
+            value={field.label}
+            onChange={(event) => onChange({ label: event.target.value })}
+          />
         </label>
+        <label className="space-y-2 text-sm">
+          <span className="font-medium text-slate-600">字段类型</span>
+          <Select
+            value={field.type === "integer" ? "decimal" : field.type}
+            onValueChange={(value) => changeType(value as CrfFieldType)}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {field.type === "file" ? <SelectItem value="file">文件（旧字段）</SelectItem> : null}
+              <TypeOptions title="基础字段" types={basicFieldTypes} availableTypes={availableTypes} />
+              <TypeOptions title="选择字段" types={choiceFieldTypes} availableTypes={availableTypes} />
+              {!isSubField ? (
+                <TypeOptions title="高级字段" types={advancedFieldTypes} availableTypes={availableTypes} />
+              ) : null}
+            </SelectContent>
+          </Select>
+        </label>
+        {field.type !== "computed" ? (
+          <label className="flex items-center gap-2 rounded-md bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
+            <Checkbox
+              checked={field.required ?? false}
+              onCheckedChange={(checked) => onChange({ required: checked === true })}
+            />
+            设为必填字段
+          </label>
+        ) : null}
+      </ConfigSection>
+
+      {isSelect ? (
+        <ConfigSection title="选项设置" description="设置用户可以选择的内容" defaultOpen>
+          <OptionsEditor field={field} onChange={onChange} />
+        </ConfigSection>
       ) : null}
 
-      {isNumeric ? <NumericConfig field={field} onChange={onChange} /> : null}
-      {isSelect ? <OptionsEditor field={field} onChange={onChange} /> : null}
-      {field.type === "computed" ? <ComputeConfig field={field} scopeFields={scopeFields} onChange={onChange} /> : null}
-      {field.type === "detail_table" && !isSubField ? <DetailFieldsEditor field={field} onChange={onChange} /> : null}
+      {isNumeric ? (
+        <ConfigSection title="数值设置" description="格式、单位与取值范围" defaultOpen>
+          <NumericConfig field={field} onChange={onChange} />
+        </ConfigSection>
+      ) : null}
+
+      {field.type === "computed" ? (
+        <ConfigSection title="计算规则" description="引用其他字段自动计算" defaultOpen>
+          <ComputeConfig field={field} scopeFields={scopeFields} onChange={onChange} />
+        </ConfigSection>
+      ) : null}
+
+      {field.type === "detail_table" && !isSubField ? (
+        <ConfigSection title="明细设置" description="明细字段在左侧画布中维护" defaultOpen>
+          <DetailSettings field={field} onChange={onChange} />
+        </ConfigSection>
+      ) : null}
 
       {field.type !== "computed" && field.type !== "detail_table" ? (
-        <EditorConfig field={field} onChange={onChange} />
+        <ConfigSection title="填写设置" description="输入提示与内容校验">
+          <EditorConfig field={field} onChange={onChange} />
+          {isText ? <TextValidationConfig field={field} onChange={onChange} /> : null}
+        </ConfigSection>
       ) : null}
 
-      <VisibilityEditor field={field} scopeFields={scopeFields} onChange={onChange} />
+      <ConfigSection title="条件显示" description="根据其他字段决定是否显示">
+        <VisibilityEditor field={field} scopeFields={scopeFields} onChange={onChange} />
+      </ConfigSection>
 
-      {!isSubField ? (
-        <div className="space-y-3 rounded-md border bg-white p-3">
-          <div className="text-sm font-semibold text-slate-600">布局</div>
+      <ConfigSection
+        title="高级设置"
+        description="字段标识、布局与列表展示"
+        icon={<Settings2 className="h-4 w-4" />}
+      >
+        <label className="space-y-2 text-sm">
+          <span className="font-medium text-slate-600">字段标识</span>
+          <Input
+            className={cn("font-mono text-xs", duplicateKey && "border-rose-400")}
+            value={field.key}
+            onChange={(event) => onChange({ key: normalizeKey(event.target.value) })}
+          />
+          {duplicateKey ? (
+            <span className="block text-xs text-rose-600">字段标识重复，保存前请修改</span>
+          ) : (
+            <span className="block text-xs text-slate-400">用于数据存储，发布后不建议修改</span>
+          )}
+        </label>
+
+        {!isSubField ? (
           <label className="space-y-2 text-sm">
-            <span className="font-medium text-slate-600">占宽（12 格制）</span>
+            <span className="font-medium text-slate-600">表单宽度</span>
             <Select
               value={String(field.span ?? 12)}
               onValueChange={(value) => onChange({ span: Number(value) })}
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="12">整行（12）</SelectItem>
-                <SelectItem value="6">1/2 行（6）</SelectItem>
-                <SelectItem value="8">2/3 行（8）</SelectItem>
-                <SelectItem value="4">1/3 行（4）</SelectItem>
-                <SelectItem value="3">1/4 行（3）</SelectItem>
+                <SelectItem value="12">整行</SelectItem>
+                <SelectItem value="6">半行</SelectItem>
+                <SelectItem value="8">三分之二行</SelectItem>
+                <SelectItem value="4">三分之一行</SelectItem>
+                <SelectItem value="3">四分之一行</SelectItem>
               </SelectContent>
             </Select>
           </label>
-          <div className="text-xs text-slate-400">也可以在字段列表里把字段拖到另一个字段的左/右侧并排。</div>
-        </div>
-      ) : null}
+        ) : null}
 
-      <div className="space-y-3 rounded-md border bg-white p-3">
-        <div className="text-sm font-semibold text-slate-600">数据表展示</div>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            <Checkbox
-              checked={field.table?.sortable ?? true}
-              onCheckedChange={(checked) => onChange({ table: { ...field.table, sortable: checked === true } })}
-            />
-            可排序
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            <Checkbox
-              checked={field.table?.editable ?? true}
-              onCheckedChange={(checked) => onChange({ table: { ...field.table, editable: checked === true } })}
-            />
-            可编辑
-          </label>
+        <div className="space-y-2">
+          <div className="text-sm font-medium text-slate-600">列表展示</div>
+          <div className="grid grid-cols-2 gap-2 rounded-md bg-slate-50 p-3">
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <Checkbox
+                checked={field.table?.sortable ?? true}
+                onCheckedChange={(checked) =>
+                  onChange({ table: { ...field.table, sortable: checked === true } })
+                }
+              />
+              允许排序
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <Checkbox
+                checked={field.table?.editable ?? true}
+                onCheckedChange={(checked) =>
+                  onChange({ table: { ...field.table, editable: checked === true } })
+                }
+              />
+              允许编辑
+            </label>
+          </div>
         </div>
-      </div>
+      </ConfigSection>
     </div>
+  )
+}
+
+function TypeOptions({
+  title,
+  types,
+  availableTypes,
+}: {
+  title: string
+  types: CrfFieldType[]
+  availableTypes: readonly CrfFieldType[]
+}) {
+  const visibleTypes = types.filter((type) => availableTypes.includes(type))
+  if (visibleTypes.length === 0) return null
+  return (
+    <>
+      <div className="px-2 pb-1 pt-2 text-[11px] font-semibold text-slate-400">{title}</div>
+      {visibleTypes.map((type) => (
+        <SelectItem key={type} value={type}>{crfFieldTypeLabels[type]}</SelectItem>
+      ))}
+    </>
+  )
+}
+
+function ConfigSection({
+  title,
+  description,
+  defaultOpen,
+  icon,
+  children,
+}: {
+  title: string
+  description?: string
+  defaultOpen?: boolean
+  icon?: ReactNode
+  children: ReactNode
+}) {
+  const [isOpen, setIsOpen] = useState(Boolean(defaultOpen))
+
+  return (
+    <details
+      className="group overflow-hidden rounded-md border border-slate-200 bg-white"
+      open={isOpen}
+      onToggle={(event) => setIsOpen(event.currentTarget.open)}
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="text-slate-400">{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-slate-700">{title}</span>
+          {description ? (
+            <span className="mt-0.5 block truncate text-xs text-slate-400">{description}</span>
+          ) : null}
+        </span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="space-y-3 border-t border-slate-100 bg-slate-50/40 p-3.5">
+        {children}
+      </div>
+    </details>
   )
 }
 
 function NumericConfig({ field, onChange }: { field: CrfFieldNode; onChange: (patch: Partial<CrfFieldNode>) => void }) {
   return (
-    <div className="space-y-3 rounded-md border bg-white p-3">
-      <div className="text-sm font-semibold text-slate-600">数值约束</div>
+    <div className="space-y-3">
+      <label className="space-y-2 text-sm">
+        <span className="font-medium text-slate-600">数值格式</span>
+        <Select
+          value={field.type === "integer" ? "integer" : "decimal"}
+          onValueChange={(value) =>
+            onChange({ type: value as "integer" | "decimal" })
+          }
+        >
+          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="decimal">允许小数</SelectItem>
+            <SelectItem value="integer">仅整数</SelectItem>
+          </SelectContent>
+        </Select>
+      </label>
       <label className="space-y-2 text-sm">
         <span className="font-medium text-slate-600">单位</span>
         <Input
@@ -227,8 +366,7 @@ function NumericConfig({ field, onChange }: { field: CrfFieldNode; onChange: (pa
 
 function EditorConfig({ field, onChange }: { field: CrfFieldNode; onChange: (patch: Partial<CrfFieldNode>) => void }) {
   return (
-    <div className="space-y-3 rounded-md border bg-white p-3">
-      <div className="text-sm font-semibold text-slate-600">录入提示</div>
+    <div className="space-y-3">
       {field.type === "long_text" ? (
         <label className="space-y-2 text-sm">
           <span className="font-medium text-slate-600">输入框行数</span>
@@ -259,79 +397,276 @@ function EditorConfig({ field, onChange }: { field: CrfFieldNode; onChange: (pat
   )
 }
 
+function TextValidationConfig({
+  field,
+  onChange,
+}: {
+  field: CrfFieldNode
+  onChange: (patch: Partial<CrfFieldNode>) => void
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-3">
+      <label className="space-y-2 text-sm">
+        <span className="font-medium text-slate-600">最少字数</span>
+        <Input
+          type="number"
+          min={0}
+          placeholder="不限制"
+          value={field.validation?.minLength ?? ""}
+          onChange={(event) =>
+            onChange({
+              validation: {
+                ...field.validation,
+                minLength: event.target.value === "" ? undefined : Number(event.target.value),
+              },
+            })
+          }
+        />
+      </label>
+      <label className="space-y-2 text-sm">
+        <span className="font-medium text-slate-600">最多字数</span>
+        <Input
+          type="number"
+          min={1}
+          placeholder="不限制"
+          value={field.validation?.maxLength ?? ""}
+          onChange={(event) =>
+            onChange({
+              validation: {
+                ...field.validation,
+                maxLength: event.target.value === "" ? undefined : Number(event.target.value),
+              },
+            })
+          }
+        />
+      </label>
+    </div>
+  )
+}
+
 function OptionsEditor({ field, onChange }: { field: CrfFieldNode; onChange: (patch: Partial<CrfFieldNode>) => void }) {
   const options = field.options ?? []
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [showBulkInput, setShowBulkInput] = useState(false)
+  const [bulkText, setBulkText] = useState("")
 
   const updateOption = (index: number, patch: Partial<CrfOption>) => {
     onChange({ options: options.map((option, i) => (i === index ? { ...option, ...patch } : option)) })
   }
 
+  const nextOptionValue = (reserved = options) => {
+    const used = new Set(reserved.map((option) => option.value))
+    let index = reserved.length + 1
+    while (used.has(`option_${index}`)) index += 1
+    return `option_${index}`
+  }
+
+  const addOption = () => {
+    onChange({
+      options: [
+        ...options,
+        { label: `选项 ${options.length + 1}`, value: nextOptionValue() },
+      ],
+    })
+  }
+
+  const moveOption = (index: number, direction: -1 | 1) => {
+    const nextIndex = index + direction
+    if (nextIndex < 0 || nextIndex >= options.length) return
+    const next = [...options]
+    const [moved] = next.splice(index, 1)
+    next.splice(nextIndex, 0, moved)
+    onChange({ options: next })
+  }
+
+  const appendBulkOptions = () => {
+    const labels = bulkText
+      .split(/\r?\n/)
+      .map((label) => label.trim())
+      .filter(Boolean)
+    if (labels.length === 0) return
+
+    const next = [...options]
+    for (const label of labels) {
+      next.push({ label, value: nextOptionValue(next) })
+    }
+    onChange({ options: next })
+    setBulkText("")
+    setShowBulkInput(false)
+  }
+
+  const duplicateLabels = new Set(
+    options
+      .filter((option, index) =>
+        options.some((candidate, candidateIndex) =>
+          candidateIndex !== index &&
+          candidate.label.trim() !== "" &&
+          candidate.label.trim() === option.label.trim(),
+        ),
+      )
+      .map((option) => option.label.trim()),
+  )
+  const duplicateValues = new Set(
+    options
+      .filter((option, index) =>
+        options.some((candidate, candidateIndex) =>
+          candidateIndex !== index &&
+          candidate.value.trim() !== "" &&
+          candidate.value.trim() === option.value.trim(),
+        ),
+      )
+      .map((option) => option.value.trim()),
+  )
+
   return (
-    <div className="space-y-2 rounded-md border bg-white p-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-semibold text-slate-600">选项</div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs text-slate-500">一行一个选项，可上下调整顺序</div>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="h-7 rounded-full text-xs"
-          onClick={() => onChange({ options: [...options, { label: `选项 ${options.length + 1}`, value: String(options.length + 1) }] })}
+          className="h-8 text-xs"
+          onClick={addOption}
         >
           <Plus className="mr-1 h-3 w-3" />
-          添加
+          添加选项
         </Button>
       </div>
       {options.length === 0 ? (
-        <div className="rounded-md border border-dashed p-3 text-center text-xs text-amber-600">选择类型字段至少需要一个选项</div>
+        <div className="rounded-md border border-dashed bg-white p-4 text-center text-xs text-amber-600">
+          至少需要一个选项
+        </div>
       ) : null}
       <div className="space-y-2">
         {options.map((option, index) => (
-          <div key={index} className="grid grid-cols-[1fr_86px_64px_28px] items-center gap-2">
-            <Input
-              className="h-8 text-sm"
-              placeholder="显示名"
-              value={option.label}
-              onChange={(event) => updateOption(index, { label: event.target.value })}
-            />
-            <Input
-              className="h-8 font-mono text-xs"
-              placeholder="值"
-              title="存储值；参与公式计算时请填数字"
-              value={option.value}
-              onChange={(event) => updateOption(index, { value: event.target.value })}
-            />
-            <Select
-              value={option.color ?? "__none"}
-              onValueChange={(value) => updateOption(index, { color: value === "__none" ? undefined : value })}
-            >
-              <SelectTrigger className="h-8">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none">无色</SelectItem>
-                {optionColors.map((color) => (
-                  <SelectItem key={color.value} value={color.value}>
-                    <span className="flex items-center gap-1.5">
-                      <span className={cn("h-2.5 w-2.5 rounded-full", color.className)} />
-                      {color.label}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-slate-400 hover:text-rose-600"
-              onClick={() => onChange({ options: options.filter((_, i) => i !== index) })}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+          <div key={index} className="overflow-hidden rounded-md border bg-white">
+            <div className="grid grid-cols-[1fr_auto] items-center gap-2 p-2">
+              <Input
+                className={cn(
+                  "h-9 text-sm",
+                  (!option.label.trim() || duplicateLabels.has(option.label.trim())) &&
+                    "border-rose-400",
+                )}
+                aria-label={`选项 ${index + 1} 名称`}
+                placeholder="请输入选项名称"
+                value={option.label}
+                onChange={(event) => updateOption(index, { label: event.target.value })}
+              />
+              <div className="flex items-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-7 text-slate-400"
+                  aria-label={`上移选项 ${index + 1}`}
+                  title="上移"
+                  disabled={index === 0}
+                  onClick={() => moveOption(index, -1)}
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-7 text-slate-400"
+                  aria-label={`下移选项 ${index + 1}`}
+                  title="下移"
+                  disabled={index === options.length - 1}
+                  onClick={() => moveOption(index, 1)}
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-7 text-slate-400 hover:text-rose-600"
+                  aria-label={`删除选项 ${index + 1}`}
+                  title="删除选项"
+                  onClick={() => onChange({ options: options.filter((_, i) => i !== index) })}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+            {showAdvanced ? (
+              <div className="grid grid-cols-[1fr_92px] gap-2 border-t bg-slate-50 p-2">
+                <label className="space-y-1 text-[11px] text-slate-500">
+                  内部值
+                  <Input
+                    className={cn(
+                      "h-8 font-mono text-xs",
+                      (!option.value.trim() || duplicateValues.has(option.value.trim())) &&
+                        "border-rose-400",
+                    )}
+                    value={option.value}
+                    onChange={(event) => updateOption(index, { value: event.target.value })}
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-slate-500">
+                  颜色
+                  <Select
+                    value={option.color ?? "__none"}
+                    onValueChange={(value) =>
+                      updateOption(index, { color: value === "__none" ? undefined : value })
+                    }
+                  >
+                    <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">无色</SelectItem>
+                      {optionColors.map((color) => (
+                        <SelectItem key={color.value} value={color.value}>
+                          <span className="flex items-center gap-1.5">
+                            <span className={cn("h-2.5 w-2.5 rounded-full", color.className)} />
+                            {color.label}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+              </div>
+            ) : null}
           </div>
         ))}
       </div>
-      <div className="text-xs text-slate-400">选项值参与公式计算（如评分求和）时，值请填数字。</div>
+      {duplicateLabels.size > 0 || duplicateValues.size > 0 ? (
+        <div className="text-xs text-rose-600">选项名称和内部值不能重复</div>
+      ) : null}
+      {showBulkInput ? (
+        <div className="space-y-2 rounded-md border border-dashed bg-white p-2.5">
+          <textarea
+            className="min-h-24 w-full rounded-md border border-input bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            placeholder={"每行一个选项，例如：\n男\n女\n保密"}
+            value={bulkText}
+            onChange={(event) => setBulkText(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setShowBulkInput(false)}>
+              取消
+            </Button>
+            <Button type="button" size="sm" onClick={appendBulkOptions}>添加这些选项</Button>
+          </div>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3 text-xs">
+        <button
+          type="button"
+          className="text-primary hover:underline"
+          onClick={() => setShowBulkInput((current) => !current)}
+        >
+          批量添加
+        </button>
+        <button
+          type="button"
+          className="text-slate-500 hover:text-slate-700 hover:underline"
+          onClick={() => setShowAdvanced((current) => !current)}
+        >
+          {showAdvanced ? "隐藏内部值和颜色" : "编辑内部值和颜色"}
+        </button>
+      </div>
     </div>
   )
 }
@@ -355,8 +690,7 @@ function ComputeConfig({
   const expressionError = expression ? validateExpression(expression, availableKeys) : null
 
   return (
-    <div className="space-y-3 rounded-md border border-violet-200 bg-violet-50/50 p-3">
-      <div className="text-sm font-semibold text-violet-800">公式</div>
+    <div className="space-y-3">
       <textarea
         className="min-h-16 w-full rounded-md border border-input bg-white px-3 py-2 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
         placeholder="如：weight / (height / 100) / (height / 100)"
@@ -367,7 +701,7 @@ function ComputeConfig({
         expressionError ? (
           <div className="text-xs text-rose-600">{expressionError}</div>
         ) : (
-          <div className="text-xs text-emerald-600">公式有效</div>
+          <div className="text-xs text-emerald-600">计算规则有效</div>
         )
       ) : (
         <div className="text-xs text-slate-400">支持 + - * / 和括号，点击下方字段插入引用</div>
@@ -392,7 +726,7 @@ function ComputeConfig({
           ))}
         </div>
       ) : (
-        <div className="text-xs text-slate-400">当前没有可引用的数值字段（整数 / 小数 / 单选 / 公式）</div>
+        <div className="text-xs text-slate-400">当前没有可引用的数值、单选或计算字段</div>
       )}
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-2 text-sm">
@@ -441,8 +775,8 @@ function VisibilityEditor({
   }
 
   return (
-    <div className="space-y-3 rounded-md border bg-white p-3">
-      <label className="flex items-center gap-2 text-sm font-semibold text-slate-600">
+    <div className="space-y-3">
+      <label className="flex items-center gap-2 rounded-md bg-white px-3 py-2.5 text-sm font-medium text-slate-600">
         <Checkbox
           checked={Boolean(rule)}
           onCheckedChange={(checked) => {
@@ -453,7 +787,7 @@ function VisibilityEditor({
             }
           }}
         />
-        条件显示（联动）
+        启用条件显示
       </label>
       {rule ? (
         candidates.length === 0 ? (
@@ -517,122 +851,14 @@ function VisibilityEditor({
   )
 }
 
-function DetailFieldsEditor({ field, onChange }: { field: CrfFieldNode; onChange: (patch: Partial<CrfFieldNode>) => void }) {
+function DetailSettings({ field, onChange }: { field: CrfFieldNode; onChange: (patch: Partial<CrfFieldNode>) => void }) {
   const detailFields = field.detail?.fields ?? []
-  const [expandedId, setExpandedId] = useState("")
-
-  const updateDetail = (fields: CrfFieldNode[]) => {
-    onChange({ detail: { ...field.detail, fields } })
-  }
-
-  const updateSubField = (subId: string, patch: Partial<CrfFieldNode>) => {
-    updateDetail(detailFields.map((sub) => (sub.id === subId ? { ...sub, ...patch } : sub)))
-  }
-
-  const addSubField = () => {
-    const sub = createFieldNode({
-      key: `col_${detailFields.length + 1}`,
-      label: `子字段 ${detailFields.length + 1}`,
-      type: "text",
-      table: { width: 140 },
-    })
-    updateDetail([...detailFields, sub])
-    setExpandedId(sub.id)
-  }
-
-  const moveSubField = (index: number, direction: -1 | 1) => {
-    const nextIndex = index + direction
-    if (nextIndex < 0 || nextIndex >= detailFields.length) return
-    const next = [...detailFields]
-    const [moved] = next.splice(index, 1)
-    next.splice(nextIndex, 0, moved)
-    updateDetail(next)
-  }
 
   return (
-    <div className="space-y-3 rounded-md border border-cyan-200 bg-cyan-50/50 p-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-semibold text-cyan-800">子表字段</div>
-        <Button type="button" variant="outline" size="sm" className="h-7 rounded-full text-xs" onClick={addSubField}>
-          <Plus className="mr-1 h-3 w-3" />
-          添加子字段
-        </Button>
+    <div className="space-y-3">
+      <div className="rounded-md border border-cyan-200 bg-cyan-50/70 px-3 py-2.5 text-xs leading-5 text-cyan-800">
+        当前包含 {detailFields.length} 个字段。请在左侧表单画布的明细卡片中添加、选择和排序字段。
       </div>
-
-      {detailFields.length === 0 ? (
-        <div className="rounded-md border border-dashed bg-white p-3 text-center text-xs text-amber-600">
-          子表至少需要一个子字段
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          {detailFields.map((sub, index) => {
-            const expanded = expandedId === sub.id
-            return (
-              <div key={sub.id} className="overflow-hidden rounded-md border bg-white">
-                <div className="flex items-center gap-2 px-2.5 py-2">
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    onClick={() => setExpandedId(expanded ? "" : sub.id)}
-                  >
-                    {expanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    )}
-                    <span className="truncate text-sm font-medium text-slate-700">
-                      {sub.label}
-                      {sub.required ? <span className="ml-0.5 text-rose-500">*</span> : null}
-                    </span>
-                    <Badge className="shrink-0 bg-slate-100 text-[11px] text-slate-500">{crfFieldTypeLabels[sub.type]}</Badge>
-                  </button>
-                  <div className="flex shrink-0 items-center">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-slate-400"
-                      disabled={index === 0}
-                      onClick={() => moveSubField(index, -1)}
-                    >
-                      ↑
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-slate-400"
-                      disabled={index === detailFields.length - 1}
-                      onClick={() => moveSubField(index, 1)}
-                    >
-                      ↓
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-slate-400 hover:text-rose-600"
-                      onClick={() => updateDetail(detailFields.filter((item) => item.id !== sub.id))}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
-                {expanded ? (
-                  <div className="border-t bg-slate-50/60 p-3">
-                    <FieldConfigPanel
-                      field={sub}
-                      scopeFields={detailFields}
-                      isSubField
-                      onChange={(patch) => updateSubField(sub.id, patch)}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      )}
 
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-2 text-sm">
@@ -671,7 +897,7 @@ function DetailFieldsEditor({ field, onChange }: { field: CrfFieldNode; onChange
         </label>
       </div>
       <div className="text-xs leading-5 text-slate-500">
-        子表是一组可重复的子记录（如合并用药、既往病史），数据内嵌保存在本模块记录中。
+        适用于合并用药、既往病史等需要录入多行内容的场景。
       </div>
     </div>
   )

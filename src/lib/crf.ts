@@ -20,8 +20,8 @@ export const crfFieldTypes = [
 export type CrfFieldType = (typeof crfFieldTypes)[number]
 
 export const crfFieldTypeLabels: Record<CrfFieldType, string> = {
-  text: "短文本",
-  long_text: "长文本",
+  text: "单行文本",
+  long_text: "多行文本",
   integer: "数值",
   decimal: "数值",
   date: "日期",
@@ -30,12 +30,18 @@ export const crfFieldTypeLabels: Record<CrfFieldType, string> = {
   single_select: "单选",
   multi_select: "多选",
   file: "文件",
-  computed: "公式",
-  detail_table: "子表",
+  computed: "计算字段",
+  detail_table: "明细",
 }
 
-/** 新建/切换字段时可选的类型：integer 仅作为旧数据兼容保留，统一用 decimal（数值） */
-export const crfCreatableFieldTypes = crfFieldTypes.filter((type) => type !== "integer")
+/**
+ * 新建/切换字段时可选的类型：
+ * integer 仅作为旧数据兼容保留，统一用 decimal（数值）；
+ * file 在上传能力完成前不对新模块开放。
+ */
+export const crfCreatableFieldTypes = crfFieldTypes.filter(
+  (type) => type !== "integer" && type !== "file",
+)
 
 export interface CrfOption {
   label: string
@@ -125,7 +131,7 @@ export interface CrfSchema {
   name: string
   version: number
   status: "draft" | "published" | "archived"
-  category?: "base" | "atomic"
+  category?: "base"
   nodes: CrfNode[]
   createdAt?: string
   publishedAt?: string | null
@@ -301,7 +307,7 @@ export function validateFieldValue(field: CrfFieldNode, value: unknown): string 
 
   if (field.required && empty) return rules?.message ?? "必填"
 
-  // 子表的行数约束要在空值提前返回之前检查：0 行也可能低于最少行数
+  // 明细的行数约束要在空值提前返回之前检查：0 行也可能低于最少行数
   if (field.type === "detail_table") {
     const rows = Array.isArray(value) ? value.length : 0
     if (field.detail?.minRows !== undefined && rows < field.detail.minRows) return `至少填写 ${field.detail.minRows} 行`
@@ -476,7 +482,7 @@ export type CrfDropZone = "before" | "after" | "left" | "right"
 
 /**
  * 拖拽落点：
- * - before/after：作为独立整行插到目标上方/下方（span 重置为 12）
+ * - before/after：作为独立整行插到目标所在行的上方/下方（span 重置为 12）
  * - left/right：与目标并排在同一行（双方 span 都变为 6）
  */
 export function applyFieldDrop(nodes: CrfNode[], sourceId: string, targetId: string, zone: CrfDropZone): CrfNode[] {
@@ -495,7 +501,14 @@ export function applyFieldDrop(nodes: CrfNode[], sourceId: string, targetId: str
     children[targetIndex] = { ...target, span: 6 }
     children.splice(zone === "left" ? targetIndex : targetIndex + 1, 0, { ...moved, span: 6 })
   } else {
-    children.splice(zone === "before" ? targetIndex : targetIndex + 1, 0, { ...moved, span: CRF_GRID_COLUMNS })
+    const targetRow = groupIntoRows(children).find((row) => row.includes(targetIndex))
+    const rowStart = targetRow?.[0] ?? targetIndex
+    const rowEnd = targetRow?.[targetRow.length - 1] ?? targetIndex
+    children.splice(
+      zone === "before" ? rowStart : rowEnd + 1,
+      0,
+      { ...moved, span: CRF_GRID_COLUMNS },
+    )
   }
 
   return [{ ...first, children: normalizeRowSpans(children) }, ...rest]

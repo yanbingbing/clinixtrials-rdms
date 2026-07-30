@@ -22,7 +22,7 @@ export interface CrfFieldInputProps {
   onChange: (value: unknown) => void
   /** 当前字段的校验错误 */
   error?: string
-  /** 完整错误表，用于子表行内错误（key 形如 `字段.行号.子字段`） */
+  /** 完整错误表，用于明细行内错误（key 形如 `字段.行号.子字段`） */
   errors?: Record<string, string>
   disabled?: boolean
 }
@@ -170,7 +170,7 @@ function FieldControl({
           {field.compute?.expression ? (
             <div className="mt-1.5 font-mono text-xs text-slate-400">= {field.compute.expression}</div>
           ) : (
-            <div className="mt-1.5 text-xs text-amber-600">尚未配置公式</div>
+            <div className="mt-1.5 text-xs text-amber-600">尚未配置计算规则</div>
           )}
         </div>
       )
@@ -283,7 +283,7 @@ function DetailTableInput({
   if (subFields.length === 0) {
     return (
       <div className="rounded-md border border-dashed bg-white p-4 text-sm text-slate-400">
-        该子表还没有配置子字段，请先在设计器中添加。
+        该明细还没有配置字段，请先在设计器中添加。
       </div>
     )
   }
@@ -390,7 +390,7 @@ function DetailTableInput({
   )
 }
 
-/** 子表单元格里的紧凑控件 */
+/** 明细单元格里的紧凑控件 */
 function CellControl({
   field,
   value,

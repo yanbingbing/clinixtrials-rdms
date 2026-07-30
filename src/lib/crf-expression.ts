@@ -1,4 +1,4 @@
-// 公式字段的表达式求值器。
+// 计算字段的表达式求值器。
 // 支持：数字、字段引用（key）、+ - * / 、括号、一元负号。
 // 字段值按 Number() 强转，因此单选项的 value 存数字字符串（如 "3"）即可参与计算。
 
@@ -170,7 +170,7 @@ export function extractExpressionDeps(expression: string): string[] {
 
 /** 静态校验表达式，返回错误信息；availableKeys 提供时校验字段引用是否存在。 */
 export function validateExpression(expression: string, availableKeys?: string[]): string | null {
-  if (!expression.trim()) return "公式不能为空"
+  if (!expression.trim()) return "计算规则不能为空"
   try {
     parse(tokenize(expression))
   } catch (error) {

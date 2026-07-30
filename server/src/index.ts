@@ -319,7 +319,7 @@ type CrfSchemaBody = {
   name?: string
   version?: number
   status?: "draft" | "published" | "archived"
-  category?: "base" | "atomic"
+  category?: "base"
   nodes?: unknown[]
 }
 
@@ -352,7 +352,7 @@ function hydrateCrfSchema(row: CrfSchemaRow) {
 function normalizeCrfSchema(body: CrfSchemaBody, id = body.id ?? randomUUID()) {
   const projectId = body.projectId?.trim() || "ON101"
   const code = body.code?.trim() || "baseline"
-  const name = body.name?.trim() || "未命名表单"
+  const name = body.name?.trim() || "未命名模块"
   const version = Number(body.version ?? 1)
   const status = body.status ?? "draft"
   const nodes = Array.isArray(body.nodes) ? body.nodes : []
@@ -369,7 +369,7 @@ function normalizeCrfSchema(body: CrfSchemaBody, id = body.id ?? randomUUID()) {
     name,
     version,
     status,
-    category: body.category ?? "atomic",
+    category: body.category ?? "base",
     nodes,
   }
 }

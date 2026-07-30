@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { CreateProjectDialog } from "@/components/layout/CreateProjectDialog"
 import { authClient, useSession } from "@/lib/auth-client"
+import { getOrganizationMetadataText } from "@/lib/organization"
 import { cn } from "@/lib/utils"
 
 const navItems = [
@@ -43,6 +44,11 @@ export function AppShell() {
   }
 
   const userName = session.user.name || session.user.email
+  const organizationName = activeOrganization?.name || "江苏大学附属医院"
+  const organizationEnglishName = activeOrganization
+    ? getOrganizationMetadataText(activeOrganization.metadata, "englishName")
+    : "Affiliated Hospital of Jiangsu University"
+  const organizationLogo = activeOrganization?.logo || "/brand-logo.png"
 
   const handleSignOut = async () => {
     await authClient.signOut()
@@ -55,13 +61,17 @@ export function AppShell() {
         <div className="flex h-full items-center justify-between gap-5 px-6">
           <div className="flex min-w-0 items-center gap-4">
             <img
-              src="/brand-logo.png"
-              alt="江苏大学附属医院"
-              className="h-14 w-14 shrink-0 rounded-full"
+              src={organizationLogo}
+              alt={organizationName}
+              className="h-14 w-14 shrink-0 rounded-full object-cover"
             />
             <div className="min-w-0">
-              <div className="truncate text-2xl font-semibold">江苏大学附属医院</div>
-              <div className="truncate text-sm text-white/90">Affiliated Hospital of Jiangsu University</div>
+              <div className="truncate text-2xl font-semibold">{organizationName}</div>
+              {organizationEnglishName && (
+                <div className="truncate text-sm text-white/90">
+                  {organizationEnglishName}
+                </div>
+              )}
             </div>
             <div className="hidden h-8 w-px bg-white/70 lg:block" />
             <div className="hidden text-lg font-semibold lg:block">科研数据管理系统</div>

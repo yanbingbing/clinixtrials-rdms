@@ -80,6 +80,191 @@ const requireAuth: express.RequestHandler = async (req, res, next) => {
 
 app.use("/api", requireAuth)
 
+const organizationRoles = ["owner", "admin", "member"] as const
+type OrganizationRole = (typeof organizationRoles)[number]
+const trustedMemberManagementOrigins = new Set([
+  process.env.BETTER_AUTH_URL ?? "http://localhost:5173",
+  "http://localhost:5173",
+  "http://localhost:4173",
+])
+
+function hasOrganizationRole(value: string, role: OrganizationRole) {
+  return value
+    .split(",")
+    .map((part) => part.trim())
+    .includes(role)
+}
+
+app.post("/api/organizations/:organizationId/members", async (req, res, next) => {
+  const requestOrigin = req.get("origin")
+  if (requestOrigin && !trustedMemberManagementOrigins.has(requestOrigin)) {
+    res.status(403).json({
+      error: "Forbidden",
+      message: "请求来源不受信任",
+    })
+    return
+  }
+
+  const organizationId = String(req.params.organizationId ?? "").trim()
+  const body = req.body as {
+    name?: string
+    email?: string
+    password?: string
+    role?: string
+  }
+  const name = body.name?.trim()
+  const email = body.email?.trim().toLowerCase()
+  const password = typeof body.password === "string" ? body.password : ""
+  const role = body.role as OrganizationRole
+  const session = res.locals.session as { user: { id: string } }
+
+  if (
+    !organizationId ||
+    !name ||
+    !email ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    !organizationRoles.includes(role)
+  ) {
+    res.status(400).json({
+      error: "Bad Request",
+      message: "姓名、有效邮箱、初始密码和角色均为必填项",
+    })
+    return
+  }
+
+  if (password.length < 8 || password.length > 128) {
+    res.status(400).json({
+      error: "Bad Request",
+      message: "初始密码长度须为 8–128 位",
+    })
+    return
+  }
+
+  try {
+    const actorResult = await query<{ role: string }>(
+      `
+        SELECT role
+        FROM member
+        WHERE organization_id = $1 AND user_id = $2
+        LIMIT 1
+      `,
+      [organizationId, session.user.id],
+    )
+    const actorRole = actorResult.rows[0]?.role
+    const actorIsOwner = Boolean(actorRole && hasOrganizationRole(actorRole, "owner"))
+    const actorCanManage = Boolean(
+      actorRole &&
+        (hasOrganizationRole(actorRole, "owner") || hasOrganizationRole(actorRole, "admin")),
+    )
+
+    if (!actorCanManage) {
+      res.status(403).json({
+        error: "Forbidden",
+        message: "只有组织所有者或主任可以添加成员",
+      })
+      return
+    }
+
+    if (role === "owner" && !actorIsOwner) {
+      res.status(403).json({
+        error: "Forbidden",
+        message: "只有组织所有者可以添加其他所有者",
+      })
+      return
+    }
+
+    const context = await auth.$context
+    const passwordHash = await context.password.hash(password)
+    const userId = randomUUID()
+    const accountId = randomUUID()
+    const memberId = randomUUID()
+    const client = await pool.connect()
+
+    try {
+      await client.query("BEGIN")
+
+      const existingUser = await client.query<{ id: string }>(
+        'SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1',
+        [email],
+      )
+      if (existingUser.rows[0]) {
+        await client.query("ROLLBACK")
+        res.status(409).json({
+          error: "Conflict",
+          message: "该邮箱已有账号，不能覆盖其现有密码",
+        })
+        return
+      }
+
+      const memberCount = await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM member WHERE organization_id = $1",
+        [organizationId],
+      )
+      if ((memberCount.rows[0]?.count ?? 0) >= 100) {
+        await client.query("ROLLBACK")
+        res.status(409).json({
+          error: "Conflict",
+          message: "组织成员数量已达到上限",
+        })
+        return
+      }
+
+      await client.query(
+        `
+          INSERT INTO "user" (id, name, email, email_verified, role)
+          VALUES ($1, $2, $3, true, 'user')
+        `,
+        [userId, name, email],
+      )
+      await client.query(
+        `
+          INSERT INTO account (id, account_id, provider_id, user_id, password, updated_at)
+          VALUES ($1, $2, 'credential', $3, $4, now())
+        `,
+        [accountId, userId, userId, passwordHash],
+      )
+      await client.query(
+        `
+          INSERT INTO member (id, organization_id, user_id, role, created_at)
+          VALUES ($1, $2, $3, $4, now())
+        `,
+        [memberId, organizationId, userId, role],
+      )
+      await client.query(
+        `
+          DELETE FROM invitation
+          WHERE organization_id = $1 AND lower(email) = $2 AND status = 'pending'
+        `,
+        [organizationId, email],
+      )
+      await client.query("COMMIT")
+
+      res.status(201).json({
+        id: memberId,
+        organizationId,
+        userId,
+        role,
+        user: { id: userId, name, email },
+      })
+    } catch (error) {
+      await client.query("ROLLBACK")
+      const pgError = error as { code?: string }
+      if (pgError.code === "23505") {
+        res.status(409).json({
+          error: "Conflict",
+          message: "该邮箱已有账号或成员已加入组织",
+        })
+        return
+      }
+      throw error
+    } finally {
+      client.release()
+    }
+  } catch (error) {
+    next(error)
+  }
+})
+
 app.get("/api/projects", async (_req, res, next) => {
   try {
     const result = await query<{

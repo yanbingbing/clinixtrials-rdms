@@ -2,8 +2,8 @@ import pg from "pg"
 import type { QueryResultRow } from "pg"
 import { drizzle } from "drizzle-orm/node-postgres"
 
-import * as authSchema from "./auth-schema"
-import * as schema from "./schema"
+import * as authSchema from "./auth-schema.js"
+import * as schema from "./schema.js"
 
 const { Pool } = pg
 

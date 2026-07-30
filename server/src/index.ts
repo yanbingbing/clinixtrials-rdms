@@ -5,9 +5,9 @@ import express from "express"
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node"
 import { randomUUID } from "node:crypto"
 
-import { createInitialSortKey } from "../../shared/sort-key"
-import { auth } from "./auth"
-import { closePool, pool, query } from "./db"
+import { createInitialSortKey } from "../../shared/sort-key.js"
+import { auth } from "./auth.js"
+import { closePool, pool, query } from "./db.js"
 
 export const app = express()
 const port = Number(process.env.API_PORT ?? 4000)

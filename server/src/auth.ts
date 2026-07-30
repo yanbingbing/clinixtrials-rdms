@@ -6,8 +6,8 @@ import { admin } from "better-auth/plugins/admin"
 import { organization } from "better-auth/plugins/organization"
 import { eq } from "drizzle-orm"
 
-import * as authSchema from "./auth-schema"
-import { drizzleDb } from "./db"
+import * as authSchema from "./auth-schema.js"
+import { drizzleDb } from "./db.js"
 
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:5173",

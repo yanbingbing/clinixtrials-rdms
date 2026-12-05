@@ -44,6 +44,27 @@ export interface AccountRow {
   phone: string
 }
 
+export type OrganizationRole = "owner" | "admin" | "member"
+
+export interface CreateOrganizationMemberPayload {
+  name: string
+  email: string
+  password: string
+  role: OrganizationRole
+}
+
+export interface OrganizationMember {
+  id: string
+  organizationId: string
+  userId: string
+  role: OrganizationRole
+  user: {
+    id: string
+    name: string
+    email: string
+  }
+}
+
 export interface DataMatrixResponse {
   patients: string[]
   visits: Array<{ visit: string; forms: string[] }>
@@ -115,6 +136,14 @@ const encodePath = (value: string) => encodeURIComponent(value)
 
 export const api = {
   health: () => getJson<{ ok: boolean }>("/health"),
+  createOrganizationMember: (
+    organizationId: string,
+    payload: CreateOrganizationMemberPayload,
+  ) =>
+    postJson<OrganizationMember>(
+      `/organizations/${encodePath(organizationId)}/members`,
+      payload,
+    ),
   projects: () => getJson<ProjectProgressRow[]>("/projects"),
   createProject: (payload: CreateProjectPayload) => postJson<ProjectProgressRow>("/projects", payload),
   subjects: () => getJson<Subject[]>("/subjects"),
